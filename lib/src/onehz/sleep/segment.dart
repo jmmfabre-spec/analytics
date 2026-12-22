@@ -286,6 +286,11 @@ class SleepSegmentation {
   /// `window.offsetMs ~/ 1000 + bandOffsetTrimSec`.
   final int? bandOffsetTrimSec;
 
+  /// Seconds the band's own WAKE removed from the START of the auto window
+  /// (see band_offset.dart [bandTrimmedOnsetSec]); null when the rule did not
+  /// apply. Untrimmed start = `window.onsetMs ~/ 1000 - bandOnsetTrimSec`.
+  final int? bandOnsetTrimSec;
+
   const SleepSegmentation({
     required this.window,
     required this.stages,
@@ -305,6 +310,7 @@ class SleepSegmentation {
     required this.confidence,
     this.absenceReason,
     this.bandOffsetTrimSec,
+    this.bandOnsetTrimSec,
   });
 
   /// Honest "no qualifying sleep" result — all figures null, confidence 0.
@@ -383,6 +389,7 @@ class SleepSegmentation {
   Map<String, dynamic> toJson() => {
         'window': window?.toJson(),
         if (bandOffsetTrimSec != null) 'band_offset_trim_sec': bandOffsetTrimSec,
+        if (bandOnsetTrimSec != null) 'band_onset_trim_sec': bandOnsetTrimSec,
         'tst_sec': tstSec,
         'waso_sec': wasoSec,
         'in_bed_sec': inBedSec,
@@ -439,9 +446,9 @@ SleepSegmentation segmentSleep(
   int Function(int tsSec)? tzOffsetResolver,
 
   /// Optional Gen5/MG band envelope, POSITIONAL 1:1 with [accel] (0 wake,
-  /// 1 still, 2 sleep, 3 up; anything else absent). AUTO path only: may END the
-  /// chosen night at the band's last SLEEP (see band_offset.dart). Never
-  /// creates, extends or stages a night. (AdvancedSleepStager.detectSleep takes
+  /// 1 still, 2 sleep, 3 up; anything else absent). AUTO path only: may START
+  /// the chosen night after the band's quiet WAKE and END it at the band's last
+  /// SLEEP (see band_offset.dart). Never creates, extends or stages a night. (AdvancedSleepStager.detectSleep takes
   /// the same signal as [ts,state] pairs; not forwarded here.)
   List<int>? bandSleepState,
 
@@ -556,9 +563,29 @@ SleepSegmentation segmentSleep(
 
   final tsSec = [for (final a in trimmedAccel) a.tsMs ~/ 1000];
   int? bandOffsetTrimSec;
+  int? bandOnsetTrimSec;
   if (forcedWindow == null &&
       bandSleepState != null &&
       bandSleepState.length >= n) {
+    // START first, so the end rule's minimum-night check sees the night that
+    // will actually ship.
+    final trimmedStart = bandTrimmedOnsetSec(
+      startSec: chosen.start,
+      endSec: chosen.end,
+      tsSec: tsSec,
+      bandState: bandSleepState.sublist(0, n),
+      hr: trimmedHr,
+      minNightSec: _minQualifyingSleepSec,
+    );
+    if (trimmedStart != null) {
+      bandOnsetTrimSec = trimmedStart - chosen.start;
+      chosen = _SleepGroup(
+        sessions: chosen.sessions,
+        start: trimmedStart,
+        end: chosen.end,
+        asleepMin: chosen.asleepMin,
+      );
+    }
     final trimmedEnd = bandTrimmedOffsetSec(
       startSec: chosen.start,
       endSec: chosen.end,
@@ -788,6 +815,7 @@ SleepSegmentation segmentSleep(
     longestSleepRunSec: longestSleepRun,
     confidence: conf,
     bandOffsetTrimSec: bandOffsetTrimSec,
+    bandOnsetTrimSec: bandOnsetTrimSec,
   );
 }
 
